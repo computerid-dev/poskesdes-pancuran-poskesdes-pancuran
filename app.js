@@ -2,6 +2,7 @@
 
 const DB_KEY = 'poskesdes_visits_v1';
 const PIN_KEY = 'poskesdes_pin_v1';
+const BELANJA_KEY = 'poskesdes_belanja_v1';
 
 const T = (key, label, type = 'text', readonly = false) => ({ key, label, type, readonly });
 const HP = T('hp', 'No. WhatsApp (contoh 6281234567890)', 'tel');
@@ -76,6 +77,14 @@ function load() {
 }
 function save(list) {
   try { localStorage.setItem(DB_KEY, JSON.stringify(list)); return true; }
+  catch (e) { toast('Data gagal disimpan, penyimpanan HP mungkin penuh.'); return false; }
+}
+function loadBelanja() {
+  try { const v = JSON.parse(localStorage.getItem(BELANJA_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function saveBelanja(list) {
+  try { localStorage.setItem(BELANJA_KEY, JSON.stringify(list)); return true; }
   catch (e) { toast('Data gagal disimpan, penyimpanan HP mungkin penuh.'); return false; }
 }
 function toast(msg) {
@@ -247,8 +256,18 @@ function renderMoney() {
     <h2>Per bulan</h2>
     <input id="yp" type="number" inputmode="numeric" min="2000" max="2100" value="${t.slice(0, 4)}">
     <div class="card" id="monthly"></div>
-    <h2>Grafik pembelian obat</h2>
-    <div class="card" id="obatChart"></div>`;
+    <h2>Belanja obat ke apotek</h2>
+    <div class="card stack">
+      <input id="bd" type="date" value="${t}" aria-label="Tanggal belanja obat">
+      <input id="bn" type="text" placeholder="Keterangan (boleh kosong, contoh: Apotek Sehat)" aria-label="Keterangan belanja obat">
+      <input id="ba" type="number" inputmode="numeric" min="1" placeholder="Jumlah uang (Rp)" aria-label="Jumlah uang belanja obat">
+      <button class="btn" id="bAdd">Simpan belanja obat</button>
+    </div>
+    <h2>Grafik belanja obat</h2>
+    <div class="card" id="obatChart"></div>
+    <h2>Daftar belanja obat</h2>
+    <input id="bm" type="month" value="${t.slice(0, 7)}" aria-label="Pilih bulan daftar belanja obat">
+    <div class="card" id="belanjaList"></div>`;
   const table = (rows) => rows.length ? `<table><tr><th>Waktu</th><th>Pasien</th><th>Pendapatan</th></tr>${rows.join('')}</table>` : '<div class="empty">Belum ada pendapatan tercatat.</div>';
   const drawDaily = () => {
     const p = $('#mp').value; const days = {};
@@ -272,13 +291,41 @@ function renderMoney() {
   const short = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}jt` : n >= 1e3 ? `${Math.round(n / 1e3)}rb` : String(n));
   const drawChart = () => {
     const y = String($('#yp').value);
-    const sales = list.filter((v) => v.cat === 'beli' && v.date.startsWith(y));
-    const perMonth = Array.from({ length: 12 }, (_, i) => sales.filter((v) => v.date.startsWith(`${y}-${pad(i + 1)}`)).reduce((s, v) => s + (Number(v.fee && v.fee.obatfee) || 0), 0));
+    const buys = loadBelanja().filter((b) => b.date.startsWith(y));
+    const perMonth = Array.from({ length: 12 }, (_, i) => buys.filter((b) => b.date.startsWith(`${y}-${pad(i + 1)}`)).reduce((s, b) => s + b.amount, 0));
     const max = Math.max(...perMonth);
-    if (!max) { $('#obatChart').innerHTML = `<div class="empty">Belum ada pembelian obat tercatat di ${esc(y)}.</div>`; return; }
+    if (!max) { $('#obatChart').innerHTML = `<div class="empty">Belum ada belanja obat tercatat di ${esc(y)}.</div>`; return; }
     const bars = perMonth.map((n, i) => `<div class="bar" role="img" aria-label="${MONTHS[i]}: ${rupiah(n)}"><small>${n ? short(n) : ''}</small><i style="height:${Math.round((n / max) * 100)}%"></i><span>${MONTHS[i].slice(0, 3)}</span></div>`);
-    $('#obatChart').innerHTML = `<div class="chart">${bars.join('')}</div><p class="muted">Pembelian obat tahun ${esc(y)}: <b>${rupiah(perMonth.reduce((a, b) => a + b, 0))}</b> (${sales.length} transaksi)</p>`;
+    $('#obatChart').innerHTML = `<div class="chart">${bars.join('')}</div><p class="muted">Belanja obat tahun ${esc(y)}: <b>${rupiah(perMonth.reduce((a, c) => a + c, 0))}</b> (${buys.length} kali belanja)</p>`;
   };
+  const drawBelanja = () => {
+    const p = $('#bm').value;
+    const rows = loadBelanja().filter((b) => b.date.startsWith(p)).sort((a, c) => c.date.localeCompare(a.date));
+    const items = rows.map((b) => `<div class="row"><div class="grow"><b>${rupiah(b.amount)}</b><br><small>${fmtDate(b.date)}${b.note ? ' · ' + esc(b.note) : ''}</small></div><button class="btn sm alt" data-delbuy="${esc(b.id)}">Hapus</button></div>`);
+    $('#belanjaList').innerHTML = (items.length ? items.join('') : '<div class="empty">Belum ada belanja obat di bulan ini.</div>')
+      + `<p class="muted">Total bulan ini: <b>${rupiah(rows.reduce((a, b) => a + b.amount, 0))}</b></p>`;
+  };
+  $('#bAdd').onclick = () => {
+    const amount = Math.round(Number($('#ba').value));
+    const date = $('#bd').value;
+    if (!date) { toast('Tanggal belanja perlu diisi.'); return; }
+    if (!(amount > 0)) { toast('Jumlah uang belanja harus lebih dari 0.'); $('#ba').focus(); return; }
+    const list = loadBelanja();
+    list.push({ id: String(Date.now()) + Math.floor(Math.random() * 1000), date, note: $('#bn').value.trim(), amount });
+    if (!saveBelanja(list)) return;
+    $('#ba').value = ''; $('#bn').value = '';
+    $('#bm').value = date.slice(0, 7);
+    toast('Belanja obat tersimpan.');
+    drawChart(); drawBelanja();
+  };
+  $('#belanjaList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-delbuy]');
+    if (!btn || !confirm('Hapus catatan belanja obat ini?')) return;
+    saveBelanja(loadBelanja().filter((b) => b.id !== btn.dataset.delbuy));
+    toast('Catatan belanja dihapus.');
+    drawChart(); drawBelanja();
+  });
+  $('#bm').addEventListener('change', drawBelanja);
   const drawSplit = () => {
     const v = $('#sp').value;
     $('#sm').hidden = v !== 'pick';
@@ -293,7 +340,7 @@ function renderMoney() {
   };
   $('#sp').addEventListener('change', drawSplit); $('#sm').addEventListener('change', drawSplit);
   $('#mp').addEventListener('change', drawDaily); $('#yp').addEventListener('input', () => { drawMonthly(); drawChart(); });
-  drawDaily(); drawMonthly(); drawChart(); drawSplit();
+  drawDaily(); drawMonthly(); drawChart(); drawBelanja(); drawSplit();
 }
 
 const hash = (s) => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return String(h); };
@@ -317,17 +364,22 @@ function renderMore() {
   };
   if (hasPin) $('#rmPin').onclick = () => { localStorage.removeItem(PIN_KEY); toast('PIN dimatikan.'); renderMore(); };
   $('#exp').onclick = async () => {
-    const txt = JSON.stringify(load());
-    try { await navigator.clipboard.writeText(txt); toast(`Cadangan tersalin (${load().length} kunjungan).`); }
+    const txt = JSON.stringify({ visits: load(), belanja: loadBelanja() });
+    try { await navigator.clipboard.writeText(txt); toast(`Cadangan tersalin (${load().length} kunjungan, ${loadBelanja().length} belanja obat).`); }
     catch (e) { $('#imp').value = txt; $('#imp').select(); toast('Salin manual teks di kolom pulihkan.'); }
   };
   $('#impBtn').onclick = () => {
     try {
-      const incoming = JSON.parse($('#imp').value.trim());
+      const raw = JSON.parse($('#imp').value.trim());
+      const incoming = Array.isArray(raw) ? raw : raw.visits;
+      const buys = Array.isArray(raw) ? [] : (raw.belanja || []);
       if (!Array.isArray(incoming) || incoming.some((v) => !v || !v.id || !CATS[v.cat] || !v.data)) throw new Error('format');
+      if (!Array.isArray(buys) || buys.some((b) => !b || !b.id || !b.date || !(Number(b.amount) > 0))) throw new Error('format');
       const list = load(); const ids = new Set(list.map((v) => v.id));
       const fresh = incoming.filter((v) => !ids.has(v.id));
-      if (save(list.concat(fresh))) { toast(`${fresh.length} kunjungan dipulihkan.`); $('#imp').value = ''; }
+      const oldBuys = loadBelanja(); const buyIds = new Set(oldBuys.map((b) => b.id));
+      const freshBuys = buys.filter((b) => !buyIds.has(b.id)).map((b) => ({ id: String(b.id), date: String(b.date), note: String(b.note || ''), amount: Math.round(Number(b.amount)) }));
+      if (save(list.concat(fresh)) && saveBelanja(oldBuys.concat(freshBuys))) { toast(`${fresh.length} kunjungan dan ${freshBuys.length} belanja obat dipulihkan.`); $('#imp').value = ''; }
     } catch (e) { toast('Teks cadangan belum sesuai, periksa lagi.'); }
   };
 }
