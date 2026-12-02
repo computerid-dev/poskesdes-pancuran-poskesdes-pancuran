@@ -53,6 +53,7 @@ const CATS = {
 const defsFor = (key) => { const c = CATS[key]; return [...(c.ident || IDENT), ...c.fields, ...(c.tail || TAIL)]; };
 const FEES = [['jasa', 'Biaya jasa pemeriksaan'], ['tindakanfee', 'Biaya tindakan'], ['obatfee', 'Biaya obat'], ['ranapfee', 'Biaya perawatan Ranap', 'ranap'], ['lainfee', 'Biaya lain-lain', 'lain']];
 const feesFor = (c) => FEES.filter(([k, , only]) => (CATS[c].fees ? CATS[c].fees.includes(k) : !only || only === c));
+const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const SPLIT = [['Modal', 50], ['Kebutuhan', 30], ['Tabungan', 20]];
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -245,7 +246,9 @@ function renderMoney() {
     <div class="card" id="daily"></div>
     <h2>Per bulan</h2>
     <input id="yp" type="number" inputmode="numeric" min="2000" max="2100" value="${t.slice(0, 4)}">
-    <div class="card" id="monthly"></div>`;
+    <div class="card" id="monthly"></div>
+    <h2>Grafik pembelian obat</h2>
+    <div class="card" id="obatChart"></div>`;
   const table = (rows) => rows.length ? `<table><tr><th>Waktu</th><th>Pasien</th><th>Pendapatan</th></tr>${rows.join('')}</table>` : '<div class="empty">Belum ada pendapatan tercatat.</div>';
   const drawDaily = () => {
     const p = $('#mp').value; const days = {};
@@ -266,6 +269,16 @@ function renderMoney() {
     const head = '<div class="mhead"><span>Waktu</span><span>Pasien</span><span>Pendapatan</span></div>';
     $('#monthly').innerHTML = (blocks.length ? head + blocks.join('') + '<p class="muted">Ketuk bulan untuk melihat rincian per tanggal.</p>' : '<div class="empty">Belum ada pendapatan tercatat.</div>') + `<p class="muted">Total tahun: <b>${rupiah(sum(String(y)))}</b></p>`;
   };
+  const short = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}jt` : n >= 1e3 ? `${Math.round(n / 1e3)}rb` : String(n));
+  const drawChart = () => {
+    const y = String($('#yp').value);
+    const sales = list.filter((v) => v.cat === 'beli' && v.date.startsWith(y));
+    const perMonth = Array.from({ length: 12 }, (_, i) => sales.filter((v) => v.date.startsWith(`${y}-${pad(i + 1)}`)).reduce((s, v) => s + (Number(v.fee && v.fee.obatfee) || 0), 0));
+    const max = Math.max(...perMonth);
+    if (!max) { $('#obatChart').innerHTML = `<div class="empty">Belum ada pembelian obat tercatat di ${esc(y)}.</div>`; return; }
+    const bars = perMonth.map((n, i) => `<div class="bar" role="img" aria-label="${MONTHS[i]}: ${rupiah(n)}"><small>${n ? short(n) : ''}</small><i style="height:${Math.round((n / max) * 100)}%"></i><span>${MONTHS[i].slice(0, 3)}</span></div>`);
+    $('#obatChart').innerHTML = `<div class="chart">${bars.join('')}</div><p class="muted">Pembelian obat tahun ${esc(y)}: <b>${rupiah(perMonth.reduce((a, b) => a + b, 0))}</b> (${sales.length} transaksi)</p>`;
+  };
   const drawSplit = () => {
     const v = $('#sp').value;
     $('#sm').hidden = v !== 'pick';
@@ -279,8 +292,8 @@ function renderMoney() {
     $('#spOut').innerHTML = `<table>${rows.join('')}</table><p class="muted">Dari total pendapatan <b>${rupiah(n)}</b></p>`;
   };
   $('#sp').addEventListener('change', drawSplit); $('#sm').addEventListener('change', drawSplit);
-  $('#mp').addEventListener('change', drawDaily); $('#yp').addEventListener('input', drawMonthly);
-  drawDaily(); drawMonthly(); drawSplit();
+  $('#mp').addEventListener('change', drawDaily); $('#yp').addEventListener('input', () => { drawMonthly(); drawChart(); });
+  drawDaily(); drawMonthly(); drawChart(); drawSplit();
 }
 
 const hash = (s) => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return String(h); };
