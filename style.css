@@ -97,3 +97,6 @@ main { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
 .bar i { display: block; width: 100%; min-height: 2px; background: var(--green); border-radius: 2px 2px 0 0; }
 .bar small { font-size: 9px; color: var(--muted); margin-bottom: 2px; white-space: nowrap; }
 .bar span { font-size: 10px; color: var(--muted); margin-top: 4px; }
+.stack > * + * { margin-top: 10px; }
+.stack .btn { margin-top: 12px; }
+.btn.alt.sm { background: transparent; color: var(--green-dark); }
