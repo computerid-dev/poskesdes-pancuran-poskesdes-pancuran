@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = 'poskesdes-v5';
+const VERSION = 'poskesdes-v6';
 const CORE = [
   './',
   './index.html',
