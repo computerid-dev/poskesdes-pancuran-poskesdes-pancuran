@@ -91,3 +91,9 @@ main { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
 .mrow[open] > summary span:first-child::before { content: "\25BE  "; }
 .mrow > table { margin: 4px 0 8px; font-size: 13px; background: var(--green-soft); }
 .mrow > table th, .mrow > table td { padding: 6px 8px; }
+
+.chart { display: flex; align-items: flex-end; gap: 4px; height: 180px; padding-top: 8px; }
+.bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.bar i { display: block; width: 100%; min-height: 2px; background: var(--green); border-radius: 2px 2px 0 0; }
+.bar small { font-size: 9px; color: var(--muted); margin-bottom: 2px; white-space: nowrap; }
+.bar span { font-size: 10px; color: var(--muted); margin-top: 4px; }
