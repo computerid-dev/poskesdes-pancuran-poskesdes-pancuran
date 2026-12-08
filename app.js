@@ -3,6 +3,7 @@
 const DB_KEY = 'poskesdes_visits_v1';
 const PIN_KEY = 'poskesdes_pin_v1';
 const BELANJA_KEY = 'poskesdes_belanja_v1';
+const HUTANG_KEY = 'poskesdes_hutang_v1';
 
 const T = (key, label, type = 'text', readonly = false) => ({ key, label, type, readonly });
 const HP = T('hp', 'No. WhatsApp (contoh 6281234567890)', 'tel');
@@ -87,6 +88,17 @@ function saveBelanja(list) {
   try { localStorage.setItem(BELANJA_KEY, JSON.stringify(list)); return true; }
   catch (e) { toast('Data gagal disimpan, penyimpanan HP mungkin penuh.'); return false; }
 }
+function loadHutang() {
+  try { const v = JSON.parse(localStorage.getItem(HUTANG_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function saveHutang(list) {
+  try { localStorage.setItem(HUTANG_KEY, JSON.stringify(list)); return true; }
+  catch (e) { toast('Data gagal disimpan, penyimpanan HP mungkin penuh.'); return false; }
+}
+const KIND = { piutang: 'Orang lain berhutang ke saya', hutang: 'Saya berhutang ke orang lain' };
+const paidOf = (d) => (d.pays || []).reduce((s, p) => s + p.amount, 0);
+const restOf = (d) => Math.max(0, d.amount - paidOf(d));
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg; t.hidden = false;
@@ -150,12 +162,42 @@ function fieldHtml(f) {
   return `<label for="${id}">${f.label}</label><input id="${id}" type="${f.type}"${mode}${ro}>`;
 }
 
+const chipsHtml = (hidden) => `<div class="chips" id="cats"${hidden ? ' hidden' : ''}>${Object.entries(CATS).map(([k, c]) => `<button class="chip${k === activeCat ? ' on' : ''}" data-cat="${k}">${c.name}</button>`).join('')}<button class="chip${activeCat === 'hutang' ? ' on' : ''}" data-cat="hutang">Hutang</button></div>`;
+
+function renderHutangForm() {
+  view.innerHTML = `
+    ${chipsHtml(false)}
+    <h2>Catat hutang</h2>
+    <form class="card stack" id="hform" novalidate>
+      <label for="h_kind">Jenis</label>
+      <select id="h_kind">${Object.entries(KIND).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+      <label for="h_name">Nama</label><input id="h_name" type="text" autocomplete="off">
+      <label for="h_note">Keterangan (boleh kosong)</label><input id="h_note" type="text">
+      <label for="h_amount">Jumlah hutang (Rp)</label><input id="h_amount" type="number" inputmode="numeric" min="1">
+      <label for="h_date">Tanggal</label><input id="h_date" type="date" value="${today()}">
+      <label for="h_due">Jatuh tempo (boleh kosong)</label><input id="h_due" type="date">
+      <button class="btn" type="submit">Simpan hutang</button>
+    </form>`;
+  $('#hform').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('#h_name').value.trim();
+    const amount = Math.round(Number($('#h_amount').value));
+    if (!name) { toast('Nama perlu diisi dulu.'); $('#h_name').focus(); return; }
+    if (!(amount > 0)) { toast('Jumlah hutang harus lebih dari 0.'); $('#h_amount').focus(); return; }
+    if (!$('#h_date').value) { toast('Tanggal perlu diisi.'); return; }
+    const list = loadHutang();
+    list.push({ id: String(Date.now()) + Math.floor(Math.random() * 1000), kind: $('#h_kind').value, name, note: $('#h_note').value.trim(), amount, date: $('#h_date').value, due: $('#h_due').value, pays: [] });
+    if (saveHutang(list)) { toast('Hutang tersimpan.'); setTab('money'); }
+  });
+}
+
 function renderAdd() {
+  if (activeCat === 'hutang') return renderHutangForm();
   const cat = CATS[activeCat];
   const fields = defsFor(activeCat);
   const rec = editId ? load().find((v) => v.id === editId) || null : null;
   view.innerHTML = `
-    <div class="chips" id="cats"${rec ? ' hidden' : ''}>${Object.entries(CATS).map(([k, c]) => `<button class="chip${k === activeCat ? ' on' : ''}" data-cat="${k}">${c.name}</button>`).join('')}</div>
+    ${chipsHtml(!!rec)}
     <h2>${rec ? 'Edit kunjungan' : 'Catat kunjungan'}: ${cat.name}</h2>
     <form class="card" id="form" novalidate>
       ${fields.map(fieldHtml).join('')}
@@ -267,7 +309,12 @@ function renderMoney() {
     <div class="card" id="obatChart"></div>
     <h2>Daftar belanja obat</h2>
     <input id="bm" type="month" value="${t.slice(0, 7)}" aria-label="Pilih bulan daftar belanja obat">
-    <div class="card" id="belanjaList"></div>`;
+    <div class="card" id="belanjaList"></div>
+    <h2>Untung dan rugi</h2>
+    <div class="card" id="profitBox"></div>
+    <h2>Hutang</h2>
+    <div class="card" id="hutangSum"></div>
+    <div id="hutangList"></div>`;
   const table = (rows) => rows.length ? `<table><tr><th>Waktu</th><th>Pasien</th><th>Pendapatan</th></tr>${rows.join('')}</table>` : '<div class="empty">Belum ada pendapatan tercatat.</div>';
   const drawDaily = () => {
     const p = $('#mp').value; const days = {};
@@ -305,6 +352,54 @@ function renderMoney() {
     $('#belanjaList').innerHTML = (items.length ? items.join('') : '<div class="empty">Belum ada belanja obat di bulan ini.</div>')
       + `<p class="muted">Total bulan ini: <b>${rupiah(rows.reduce((a, b) => a + b.amount, 0))}</b></p>`;
   };
+  const signed = (n) => (n < 0 ? `Rugi ${rupiah(-n)}` : `Untung ${rupiah(n)}`);
+  const drawProfit = () => {
+    const y = String($('#yp').value);
+    const buys = loadBelanja();
+    const rows = []; let inc = 0; let out = 0;
+    for (let m = 1; m <= 12; m++) {
+      const p = `${y}-${pad(m)}`;
+      const i = sum(p); const o = buys.filter((b) => b.date.startsWith(p)).reduce((s, b) => s + b.amount, 0);
+      if (!i && !o) continue;
+      inc += i; out += o;
+      rows.push(`<tr><td>${pad(m)}-${y}</td><td>${rupiah(i)}</td><td>${rupiah(o)}</td><td class="${i - o < 0 ? 'neg' : 'pos'}">${i - o < 0 ? '-' : ''}${rupiah(Math.abs(i - o))}</td></tr>`);
+    }
+    $('#profitBox').innerHTML = (rows.length ? `<table><tr><th>Bulan</th><th>Pemasukan</th><th>Belanja obat</th><th>Hasil</th></tr>${rows.join('')}</table>` : '<div class="empty">Belum ada data di tahun ini.</div>')
+      + `<p class="muted">Tahun ${esc(y)}: pemasukan <b>${rupiah(inc)}</b>, belanja obat <b>${rupiah(out)}</b></p><p><b class="${inc - out < 0 ? 'neg' : 'pos'}">${signed(inc - out)}</b></p>`;
+  };
+  const drawHutang = () => {
+    const all = loadHutang();
+    const open = (k) => all.filter((d) => d.kind === k).reduce((s, d) => s + restOf(d), 0);
+    $('#hutangSum').innerHTML = `<table><tr><td>Orang lain berhutang ke saya</td><td>${rupiah(open('piutang'))}</td></tr><tr><td>Saya berhutang ke orang lain</td><td>${rupiah(open('hutang'))}</td></tr></table><p class="muted">Hanya yang belum lunas. Catat hutang baru lewat menu Tambah, pilihan Hutang.</p>`;
+    const sorted = all.slice().sort((a, b) => (restOf(b) > 0) - (restOf(a) > 0) || b.date.localeCompare(a.date));
+    $('#hutangList').innerHTML = sorted.length ? sorted.map((d) => {
+      const rest = restOf(d); const late = rest > 0 && d.due && d.due < t;
+      return `<div class="card"><div class="row"><b>${esc(d.name)}</b><span class="tag">${rest ? (late ? 'Lewat jatuh tempo' : 'Belum lunas') : 'Lunas'}</span></div>
+        <small>${esc(KIND[d.kind] || '')} · ${fmtDate(d.date)}${d.due ? ' · jatuh tempo ' + fmtDate(d.due) : ''}${d.note ? '<br>' + esc(d.note) : ''}</small>
+        <p>Total ${rupiah(d.amount)} · dibayar ${rupiah(paidOf(d))} · sisa <b>${rupiah(rest)}</b></p>
+        ${rest ? `<div class="stack"><input type="number" inputmode="numeric" min="1" placeholder="Jumlah dibayar (Rp)" data-hin="${esc(d.id)}" aria-label="Jumlah pembayaran">
+          <div class="row"><button class="btn" data-hpay="${esc(d.id)}">Catat pembayaran</button><button class="btn alt" data-hfull="${esc(d.id)}">Lunasi</button></div></div>` : ''}
+        <button class="btn alt sm" data-hdel="${esc(d.id)}">Hapus</button></div>`;
+    }).join('') : '<div class="card"><div class="empty">Belum ada hutang tercatat.</div></div>';
+  };
+  $('#hutangList').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const list = loadHutang();
+    const id = b.dataset.hpay || b.dataset.hfull || b.dataset.hdel;
+    const d = list.find((x) => x.id === id); if (!d) return;
+    if (b.dataset.hdel) {
+      if (!confirm('Hapus catatan hutang ini? Data tidak bisa dikembalikan.')) return;
+      saveHutang(list.filter((x) => x.id !== id)); toast('Catatan hutang dihapus.'); drawHutang(); return;
+    }
+    let amount = restOf(d);
+    if (b.dataset.hpay) {
+      amount = Math.round(Number(view.querySelector(`[data-hin="${id}"]`).value));
+      if (!(amount > 0)) { toast('Isi jumlah pembayaran dulu.'); return; }
+      if (amount > restOf(d)) { toast('Jumlah melebihi sisa hutang.'); return; }
+    }
+    d.pays = (d.pays || []).concat({ date: t, amount });
+    if (saveHutang(list)) { toast(restOf(d) ? 'Pembayaran dicatat.' : 'Hutang lunas.'); drawHutang(); }
+  });
   $('#bAdd').onclick = () => {
     const amount = Math.round(Number($('#ba').value));
     const date = $('#bd').value;
@@ -316,14 +411,14 @@ function renderMoney() {
     $('#ba').value = ''; $('#bn').value = '';
     $('#bm').value = date.slice(0, 7);
     toast('Belanja obat tersimpan.');
-    drawChart(); drawBelanja();
+    drawChart(); drawBelanja(); drawProfit();
   };
   $('#belanjaList').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-delbuy]');
     if (!btn || !confirm('Hapus catatan belanja obat ini?')) return;
     saveBelanja(loadBelanja().filter((b) => b.id !== btn.dataset.delbuy));
     toast('Catatan belanja dihapus.');
-    drawChart(); drawBelanja();
+    drawChart(); drawBelanja(); drawProfit();
   });
   $('#bm').addEventListener('change', drawBelanja);
   const drawSplit = () => {
@@ -339,8 +434,8 @@ function renderMoney() {
     $('#spOut').innerHTML = `<table>${rows.join('')}</table><p class="muted">Dari total pendapatan <b>${rupiah(n)}</b></p>`;
   };
   $('#sp').addEventListener('change', drawSplit); $('#sm').addEventListener('change', drawSplit);
-  $('#mp').addEventListener('change', drawDaily); $('#yp').addEventListener('input', () => { drawMonthly(); drawChart(); });
-  drawDaily(); drawMonthly(); drawChart(); drawBelanja(); drawSplit();
+  $('#mp').addEventListener('change', drawDaily); $('#yp').addEventListener('input', () => { drawMonthly(); drawChart(); drawProfit(); });
+  drawDaily(); drawMonthly(); drawChart(); drawBelanja(); drawProfit(); drawHutang(); drawSplit();
 }
 
 const hash = (s) => { let h = 5381; for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return String(h); };
@@ -364,8 +459,8 @@ function renderMore() {
   };
   if (hasPin) $('#rmPin').onclick = () => { localStorage.removeItem(PIN_KEY); toast('PIN dimatikan.'); renderMore(); };
   $('#exp').onclick = async () => {
-    const txt = JSON.stringify({ visits: load(), belanja: loadBelanja() });
-    try { await navigator.clipboard.writeText(txt); toast(`Cadangan tersalin (${load().length} kunjungan, ${loadBelanja().length} belanja obat).`); }
+    const txt = JSON.stringify({ visits: load(), belanja: loadBelanja(), hutang: loadHutang() });
+    try { await navigator.clipboard.writeText(txt); toast(`Cadangan tersalin (${load().length} kunjungan, ${loadBelanja().length} belanja obat, ${loadHutang().length} hutang).`); }
     catch (e) { $('#imp').value = txt; $('#imp').select(); toast('Salin manual teks di kolom pulihkan.'); }
   };
   $('#impBtn').onclick = () => {
@@ -375,16 +470,21 @@ function renderMore() {
       const buys = Array.isArray(raw) ? [] : (raw.belanja || []);
       if (!Array.isArray(incoming) || incoming.some((v) => !v || !v.id || !CATS[v.cat] || !v.data)) throw new Error('format');
       if (!Array.isArray(buys) || buys.some((b) => !b || !b.id || !b.date || !(Number(b.amount) > 0))) throw new Error('format');
+      const debts = Array.isArray(raw) ? [] : (raw.hutang || []);
+      if (!Array.isArray(debts) || debts.some((d) => !d || !d.id || !KIND[d.kind] || !(Number(d.amount) > 0) || !d.date)) throw new Error('format');
       const list = load(); const ids = new Set(list.map((v) => v.id));
       const fresh = incoming.filter((v) => !ids.has(v.id));
       const oldBuys = loadBelanja(); const buyIds = new Set(oldBuys.map((b) => b.id));
       const freshBuys = buys.filter((b) => !buyIds.has(b.id)).map((b) => ({ id: String(b.id), date: String(b.date), note: String(b.note || ''), amount: Math.round(Number(b.amount)) }));
-      if (save(list.concat(fresh)) && saveBelanja(oldBuys.concat(freshBuys))) { toast(`${fresh.length} kunjungan dan ${freshBuys.length} belanja obat dipulihkan.`); $('#imp').value = ''; }
+      const oldDebts = loadHutang(); const debtIds = new Set(oldDebts.map((d) => d.id));
+      const freshDebts = debts.filter((d) => !debtIds.has(d.id)).map((d) => ({ id: String(d.id), kind: d.kind, name: String(d.name || ''), note: String(d.note || ''), amount: Math.round(Number(d.amount)), date: String(d.date), due: String(d.due || ''), pays: (Array.isArray(d.pays) ? d.pays : []).filter((p) => p && Number(p.amount) > 0).map((p) => ({ date: String(p.date || ''), amount: Math.round(Number(p.amount)) })) }));
+      if (save(list.concat(fresh)) && saveBelanja(oldBuys.concat(freshBuys)) && saveHutang(oldDebts.concat(freshDebts))) { toast(`${fresh.length} kunjungan, ${freshBuys.length} belanja obat, ${freshDebts.length} hutang dipulihkan.`); $('#imp').value = ''; }
     } catch (e) { toast('Teks cadangan belum sesuai, periksa lagi.'); }
   };
 }
 
 function setTab(name) {
+  if (name === 'add' && tab !== 'add' && activeCat === 'hutang') activeCat = 'hamil';
   tab = name;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   ({ home: renderHome, add: renderAdd, hist: renderHist, money: renderMoney, more: renderMore })[name]();
