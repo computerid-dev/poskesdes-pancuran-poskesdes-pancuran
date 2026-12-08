@@ -100,3 +100,5 @@ main { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
 .stack > * + * { margin-top: 10px; }
 .stack .btn { margin-top: 12px; }
 .btn.alt.sm { background: transparent; color: var(--green-dark); }
+.pos { color: var(--green-dark); }
+.neg { color: #b3402f; }
